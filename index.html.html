@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Physics Sandbox Game</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #111; }
+    canvas { display: block; position: absolute; left: 220px; }
+    #ui {
+      position: absolute;
+      width: 220px;
+      height: 100vh;
+      background: #222;
+      color: white;
+      padding: 10px;
+      font-family: sans-serif;
+      box-sizing: border-box;
+      overflow-y: auto;
+    }
+    label, select, input, button {
+      display: block;
+      margin-bottom: 10px;
+      width: 100%;
+    }
+    button {
+      background: #444;
+      color: white;
+      border: none;
+      padding: 8px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #666;
+    }
+    #lockToggle + label,
+    #collisionToggle + label {
+      display: block;
+      margin-bottom: 5px;
+      cursor: pointer;
+      user-select: none;
+    }
+    #lockToggle, #collisionToggle {
+      margin-bottom: 15px;
+    }
+  </style>
+</head>
+<body>
+<div id="ui">
+  <label>Gravity: <span id="gVal">0.75</span></label>
+  <input id="gravity" type="range" min="-3" max="3" step="0.01" value="0.75" />
+
+  <label for="gravityDir">Gravity Direction:</label>
+  <select id="gravityDir">
+    <option value="down" selected>Down</option>
+    <option value="up">Up</option>
+    <option value="left">Left</option>
+    <option value="right">Right</option>
+  </select>
+
+  <label>Explosion Power: <span id="radiusVal">250</span></label>
+  <input id="explosionRadius" type="range" min="5" max="2500" value="250" />
+
+  <label>Bomb Timer (sec): <span id="bombTimeVal">3</span></label>
+  <input id="bombTimer" type="range" min="0" max="100" value="3" />
+
+  <label>Mass: <span id="massVal">100</span></label>
+  <input id="massSlider" type="range" min="1" max="1000" value="100" />
+
+  <label for="shape">Shape:</label>
+  <select id="shape">
+    <option value="circle">Circle</option>
+    <option value="square">Square</option>
+    <option value="triangle">Triangle</option>
+    <option value="pentagon">Pentagon</option>
+    <option value="bomb">Bomb</option>
+    <option value="attractor">Attractor</option>
+    <option value="repulsor">Repulsor</option>
+  </select>
+
+  <label for="color">Color:</label>
+  <select id="color">
+    <option value="random">Random</option>
+    <option value="red">Red</option>
+    <option value="orange">Orange</option>
+    <option value="yellow">Yellow</option>
+    <option value="green">Green</option>
+    <option value="blue">Blue</option>
+    <option value="purple">Purple</option>
+    <option value="pink">Pink</option>
+    <option value="white">White</option>
+    <option value="gray">Gray</option>
+    <option value="brown">Brown</option>
+  </select>
+
+  <label for="lockToggle">Lock Shape:</label>
+  <input type="checkbox" id="lockToggle" />
+
+  <label for="deleteModeToggle">Delete Mode:</label>
+  <input type="checkbox" id="deleteModeToggle" />
+
+  <label>Attractor Force: <span id="attractorForceVal">0.50</span></label>
+  <input id="attractorForce" type="range" min="0" max="5" step="0.01" value="0.50" />
+
+  <label>Repulsor Force: <span id="repulsorForceVal">0.50</span></label>
+  <input id="repulsorForce" type="range" min="0" max="5" step="0.01" value="0.50" />
+
+  <button onclick="clearObjects()">Reset</button>
+  <button onclick="togglePause()">Pause/Resume</button>
+  <button onclick="undoLast()">Undo</button>
+
+  <!-- New Wave button -->
+  <button id="waveBtn">Wave</button>
+
+  <label for="collisionToggle">Enable Collisions:</label>
+  <input type="checkbox" id="collisionToggle" checked />
+</div>
+
+<canvas id="canvas"></canvas>
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+let gravity = 0.75;
+let gravityDirection = "down";
+let explosionRadius = 250;
+let bombTimer = 3;
+let collisionsEnabled = true;
+
+let attractorForce = 0.50;
+let repulsorForce = 0.50;
+
+let objects = [];
+let dragged = null;
+let paused = false;
+let dragOffset = { x: 0, y: 0 };
+
+const flash = document.createElement("div");
+flash.style.position = "fixed";
+flash.style.top = 0;
+flash.style.left = 0;
+flash.style.width = "100%";
+flash.style.height = "100%";
+flash.style.background = "white";
+flash.style.opacity = 0;
+flash.style.pointerEvents = "none";
+flash.style.transition = "opacity 0.2s";
+document.body.appendChild(flash);
+
+function flashScreen() {
+  flash.style.opacity = 1;
+  setTimeout(() => flash.style.opacity = 0, 100);
+}
+
+function undoLast() {
+  if (objects.length > 0) {
+    objects.pop();
+  }
+}
+
+function updateUI() {
+  document.getElementById("gVal").textContent = gravity;
+  document.getElementById("radiusVal").textContent = explosionRadius;
+  document.getElementById("bombTimeVal").textContent = bombTimer;
+  document.getElementById("massVal").textContent = document.getElementById("massSlider").value;
+  document.getElementById("attractorForceVal").textContent = attractorForce.toFixed(2);
+  document.getElementById("repulsorForceVal").textContent = repulsorForce.toFixed(2);
+}
+
+function togglePause() {
+  paused = !paused;
+}
+
+document.getElementById("gravity").oninput = e => {
+  gravity = parseFloat(e.target.value);
+  updateUI();
+};
+let deleteMode = false;
+
+document.getElementById("deleteModeToggle").oninput = e => {
+  deleteMode = e.target.checked;
+};
+document.getElementById("gravityDir").oninput = e => {
+  gravityDirection = e.target.value;
+};
+document.getElementById("collisionToggle").oninput = e => {
+  collisionsEnabled = e.target.checked;
+};
+document.getElementById("explosionRadius").oninput = e => {
+  explosionRadius = parseInt(e.target.value);
+  updateUI();
+};
+document.getElementById("bombTimer").oninput = e => {
+  bombTimer = parseInt(e.target.value);
+  updateUI();
+};
+document.getElementById("massSlider").oninput = updateUI;
+
+document.getElementById("attractorForce").oninput = e => {
+  attractorForce = parseFloat(e.target.value);
+  document.getElementById("attractorForceVal").textContent = attractorForce.toFixed(2);
+};
+document.getElementById("repulsorForce").oninput = e => {
+  repulsorForce = parseFloat(e.target.value);
+  document.getElementById("repulsorForceVal").textContent = repulsorForce.toFixed(2);
+};
+
+function resizeCanvas() {
+  canvas.width = window.innerWidth - 220;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener("resize", resizeCanvas);
+resizeCanvas();
+
+function getColor() {
+  const val = document.getElementById("color").value;
+  return val === "random" ? `hsl(${Math.random() * 360}, 100%, 60%)` : val;
+}
+function getShape() {
+  return document.getElementById("shape").value;
+}
+function getMass() {
+  return parseFloat(document.getElementById("massSlider").value);
+}
+function clearObjects() {
+  objects = [];
+}
+
+class PhysObject {
+  constructor(x, y, size, color, shape) {
+    this.x = x;
+    this.y = y;
+    this.size = size;
+    this.color = color || "white";
+    this.shape = shape;
+    this.locked = document.getElementById("lockToggle").checked;
+    this.mass = getMass();
+    this.dx = 0;
+    this.dy = 0;
+    this.timer = shape === "bomb" ? bombTimer * 60 : null;
+    this.cooldown = 0;
+  }
+
+  draw() {
+    ctx.fillStyle = this.color || "white";
+    ctx.beginPath();
+    if (this.shape === "circle") {
+      ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (this.shape === "square") {
+      ctx.fillRect(this.x - this.size, this.y - this.size, this.size * 2, this.size * 2);
+    } else if (this.shape === "triangle") {
+      ctx.moveTo(this.x, this.y - this.size);
+      ctx.lineTo(this.x - this.size, this.y + this.size);
+      ctx.lineTo(this.x + this.size, this.y + this.size);
+      ctx.closePath();
+      ctx.fill();
+    } else if (this.shape === "pentagon") {
+      const angle = Math.PI * 2 / 5;
+      ctx.moveTo(this.x + this.size * Math.cos(0), this.y + this.size * Math.sin(0));
+      for (let i = 1; i <= 5; i++) {
+        ctx.lineTo(this.x + this.size * Math.cos(i * angle), this.y + this.size * Math.sin(i * angle));
+      }
+      ctx.closePath();
+      ctx.fill();
+    } else if (this.shape === "bomb") {
+      ctx.fillStyle = "black";
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "red";
+      ctx.beginPath();
+      ctx.moveTo(this.x - this.size, this.y);
+      ctx.lineTo(this.x + this.size, this.y);
+      ctx.stroke();
+    } else if (this.shape === "attractor") {
+      ctx.fillStyle = "cyan";
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "white";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(this.x - this.size / 2, this.y);
+      ctx.lineTo(this.x + this.size / 2, this.y);
+      ctx.moveTo(this.x, this.y - this.size / 2);
+      ctx.lineTo(this.x, this.y + this.size / 2);
+      ctx.stroke();
+    } else if (this.shape === "repulsor") {
+      ctx.fillStyle = "magenta";
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "white";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(this.x - this.size / 2, this.y);
+      ctx.lineTo(this.x + this.size / 2, this.y);
+      ctx.stroke();
+    }
+  }
+
+  update() {
+    if (!this.locked && this !== dragged) {
+      if (this.shape !== "attractor" && this.shape !== "repulsor") {
+        if (gravityDirection === "down") this.dy += gravity;
+        else if (gravityDirection === "up") this.dy -= gravity;
+        else if (gravityDirection === "left") this.dx -= gravity;
+        else if (gravityDirection === "right") this.dx += gravity;
+
+        this.x += this.dx;
+        this.y += this.dy;
+
+        if (this.x + this.size > canvas.width) { this.x = canvas.width - this.size; this.dx *= -0.8; }
+        if (this.x - this.size < 0) { this.x = this.size; this.dx *= -0.8; }
+        if (this.y + this.size > canvas.height) { this.y = canvas.height - this.size; this.dy *= -0.8; this.dx *= 0.98; }
+        if (this.y - this.size < 0) { this.y = this.size; this.dy *= -0.8; }
+      }
+    }
+
+    if (this.shape === "bomb") {
+      this.timer--;
+      if (this.timer <= 0) explode(this);
+    }
+
+    this.draw();
+  }
+}
+
+function explode(obj) {
+  flashScreen();
+  objects = objects.filter(o => o !== obj);
+  objects.forEach(o => {
+    const dx = o.x - obj.x;
+    const dy = o.y - obj.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < explosionRadius && o !== obj) {
+      const force = (explosionRadius - dist) / explosionRadius * 50;
+      o.dx += dx / dist * force;
+      o.dy += dy / dist * force;
+    }
+  });
+}
+
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("mousedown", e => {
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+
+  if (e.button === 0) {
+    if (deleteMode) {
+      for (let i = objects.length - 1; i >= 0; i--) {
+        const obj = objects[i];
+        const d = Math.hypot(obj.x - x, obj.y - y);
+        if (d < obj.size) {
+          objects.splice(i, 1);
+          break;
+        }
+      }
+    } else {
+      const shape = getShape();
+      const color = getColor();
+      const size = 21;
+      const obj = new PhysObject(x, y, size, color, shape);
+      if (shape === "bomb" && obj.cooldown <= 0) {
+        obj.cooldown = 60;
+      }
+      objects.push(obj);
+      console.log("Created object:", obj);
+    }
+  } else if (e.button === 2) {
+    for (let obj of objects) {
+      const d = Math.hypot(obj.x - x, obj.y - y);
+      if (d < obj.size) {
+        dragged = obj;
+        dragOffset.x = x - obj.x;
+        dragOffset.y = y - obj.y;
+        break;
+      }
+    }
+  }
+});
+
+canvas.addEventListener("mousemove", e => {
+  if (dragged) {
+    const rect = canvas.getBoundingClientRect();
+    dragged.x = e.clientX - rect.left - dragOffset.x;
+    dragged.y = e.clientY - rect.top - dragOffset.y;
+    dragged.dx = 0;
+    dragged.dy = 0;
+  }
+});
+canvas.addEventListener("mouseup", () => dragged = null);
+
+canvas.addEventListener("wheel", e => {
+  if (dragged) {
+    e.preventDefault();
+    let delta = Math.sign(e.deltaY);
+    let newSize = dragged.size - delta * 3;
+    dragged.size = Math.max(8, Math.min(newSize, 38));
+  }
+}, { passive: false });
+
+function resolveCollision(a, b) {
+  if (a.shape === "attractor" || a.shape === "repulsor" || b.shape === "attractor" || b.shape === "repulsor") return;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dist = Math.hypot(dx, dy);
+  const minDist = a.size + b.size;
+  if (dist < minDist) {
+    const angle = Math.atan2(dy, dx);
+    const sin = Math.sin(angle);
+    const cos = Math.cos(angle);
+    const vA = { x: a.dx * cos + a.dy * sin, y: -a.dx * sin + a.dy * cos };
+    const vB = { x: b.dx * cos + b.dy * sin, y: -b.dx * sin + b.dy * cos };
+    const mA = a.mass, mB = b.mass;
+    const vxTotal = vA.x - vB.x;
+    vA.x = ((mA - mB) * vA.x + 2 * mB * vB.x) / (mA + mB);
+    vB.x = vxTotal + vA.x;
+    const overlap = 0.5 * (minDist - dist + 1);
+    a.x -= overlap * cos;
+    a.y -= overlap * sin;
+    b.x += overlap * cos;
+    b.y += overlap * sin;
+    a.dx = vA.x * cos - vA.y * sin;
+    a.dy = vA.x * sin + vA.y * cos;
+    b.dx = vB.x * cos - vB.y * sin;
+    b.dy = vB.x * sin + vB.y * cos;
+  }
+}
+
+// --- WAVE SPAWNING LOGIC ---
+
+let waveInterval = null;
+
+function startWave() {
+  let waveX = 0;
+
+  // Editable wave settings:
+  let waveY = 50;           // y-position of the wave on the screen
+  let waveSpacing = 22;     // space between balls (in pixels)
+  let spawnInterval = 100;  // time between spawns in milliseconds (0.2s)
+
+  waveInterval = setInterval(() => {
+    if (waveX > canvas.width) {
+      clearInterval(waveInterval);
+      return;
+    }
+    const ball = new PhysObject(waveX, waveY, 10, getColor(), "circle");
+    if (waveX !== 0) { // Skip adding the first ball to objects to avoid collision interference
+      objects.push(ball);
+    }
+    waveX += waveSpacing;
+  }, spawnInterval);
+}
+
+document.getElementById("waveBtn").addEventListener("click", () => {
+  if (waveInterval) clearInterval(waveInterval); // Prevent overlapping waves
+  startWave();
+});
+
+// ------------------------------
+
+function animate() {
+  if (!paused) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (let obj of objects) obj.update();
+    for (let field of objects) {
+      if (field.shape === "attractor" || field.shape === "repulsor") {
+        for (let obj of objects) {
+          if (obj === field || obj.shape === "attractor" || obj.shape === "repulsor") continue;
+          const dx = field.x - obj.x;
+          const dy = field.y - obj.y;
+          const distSq = dx * dx + dy * dy;
+          const dist = Math.sqrt(distSq);
+          if (dist < 1) continue;
+          let forceMagnitude = 0;
+          if (field.shape === "attractor") forceMagnitude = attractorForce * (field.size * field.size) / distSq;
+          if (field.shape === "repulsor") forceMagnitude = -repulsorForce * (field.size * field.size) / distSq;
+          obj.dx += forceMagnitude * dx / dist;
+          obj.dy += forceMagnitude * dy / dist;
+        }
+      }
+    }
+    if (collisionsEnabled) {
+      for (let i = 0; i < objects.length; i++) {
+        for (let j = i + 1; j < objects.length; j++) {
+          resolveCollision(objects[i], objects[j]);
+        }
+      }
+    }
+  }
+  requestAnimationFrame(animate);
+}
+animate();
+</script>
+</body>
+</html>
